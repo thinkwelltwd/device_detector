@@ -1,5 +1,7 @@
 import functools
-from typing import Self, TYPE_CHECKING
+from collections.abc import Hashable
+from copy import copy, deepcopy
+from typing import Any, Self, cast
 
 from .lazy_regex import RegexLazy
 from .enums import DeviceType
@@ -56,9 +58,6 @@ DESKTOP_FRAGMENT = RegexLazy(BOUNDED_REGEX.format(r'(?:Windows (?:NT|IoT)|X11; L
 
 
 class DeviceDetector:
-    if TYPE_CHECKING:
-        parsed: bool
-
     CLIENT_PARSERS = (
         AdobeCC,
         DictUA,
@@ -105,24 +104,9 @@ class DeviceDetector:
         'headers',
         'client_hints',
         '_normalized_regex_list',
+        '_check_cache',
+        '_raw_user_agent',
     )
-
-    def __new__(
-        cls,
-        user_agent: str,
-        skip_bot_detection: bool = False,
-        skip_device_detection: bool = False,
-        headers: dict[str, str] | None = None,
-        check_cache: bool = True,
-    ) -> 'DeviceDetector':
-        if check_cache:
-            return lookup_user_agent(
-                user_agent,
-                skip_bot_detection,
-                skip_device_detection,
-                HashHints(headers) if headers else None,
-            )
-        return super().__new__(cls)
 
     def __init__(
         self,
@@ -141,6 +125,7 @@ class DeviceDetector:
             headers: Client Hint headers from the request
         """
         # Holds the useragent that should be parsed
+        self._raw_user_agent = user_agent
         self.user_agent_lower = user_agent.lower()
         self.user_agent = clean_ua(user_agent, self.user_agent_lower)
         self.os: OS | None = None
@@ -159,9 +144,11 @@ class DeviceDetector:
         self.skip_bot_detection = skip_bot_detection
         self.skip_device_detection = skip_device_detection
         self.all_details: dict = {'normalized': ''}  # type: ignore[type-arg]
-        self.headers = headers or {}
-        self.client_hints = ClientHints.new(headers) if headers else None
+        self.headers = deepcopy(headers) if headers else {}
+        self.client_hints = ClientHints.new(self.headers) if self.headers else None
         self._normalized_regex_list = normalized_regex_list('local/device/normalize.yml')
+        self._check_cache = check_cache
+        self.parsed = False
 
     @property
     def class_name(self) -> str:
@@ -257,6 +244,22 @@ class DeviceDetector:
         return self.all_details['normalized'] in WORTHLESS_UA_TYPES
 
     def parse(self) -> Self:
+        if self.parsed:
+            return self
+
+        if self._check_cache:
+            # Classes are hashed by their metaclass, rather than instance __hash__.
+            cached = _lookup_user_agent(
+                cast(Hashable, type(self)), self._raw_user_agent, self.skip_bot_detection,
+                self.skip_device_detection, HashHints(self.headers) if self.headers else None,
+            )
+            _copy_detection(cached, self)
+        else:
+            self._parse()
+        self.parsed = True
+        return self
+
+    def _parse(self) -> Self:
         if not self.user_agent and not self.headers:
             return self
 
@@ -429,7 +432,10 @@ class DeviceDetector:
         """
         Returns if the parsed UA is detected as a mobile device
         """
-        if self.client_hints and self.client_hints.mobile:
+        if self.is_bot():
+            return False
+
+        if self.client_hints and (self.client_hints.mobile or self.client_hints.form_factors):
             return self.client_hints.is_mobile()
 
         if self.device_type() in MOBILE_DEVICE_TYPES:
@@ -441,7 +447,10 @@ class DeviceDetector:
         Returns if the parsed UA was identified as desktop device
         Desktop devices are all devices with an unknown type that are running a desktop os
         """
-        if self.client_hints and self.client_hints.mobile:
+        if self.is_bot():
+            return False
+
+        if self.client_hints and (self.client_hints.mobile or self.client_hints.form_factors):
             return self.client_hints.is_desktop()
 
         if self.uses_mobile_browser():
@@ -569,31 +578,71 @@ class SoftwareDetector(DeviceDetector):
         skip_bot_detection: bool = True,
         skip_device_detection: bool = True,
         headers: dict[str, str] | None = None,
-    ):
+        check_cache: bool = True,
+    ) -> None:
         super().__init__(
             user_agent,
             skip_bot_detection=skip_bot_detection,
             skip_device_detection=skip_device_detection,
             headers=headers,
+            check_cache=check_cache,
         )
 
 
-@functools.lru_cache(1024)
 def lookup_user_agent(
     user_agent: str,
     skip_bot_detection: bool = False,
     skip_device_detection: bool = False,
     headers: dict[str, str] | None = None,
 ) -> DeviceDetector:
-    kls = SoftwareDetector if skip_bot_detection and skip_device_detection else DeviceDetector
+    """Return an independent parsed detector, reusing cached parsing work."""
+    return DeviceDetector(
+        user_agent, skip_bot_detection, skip_device_detection, headers,
+    ).parse()
 
-    return kls(
+
+@functools.lru_cache(1024)
+def _lookup_user_agent(
+    detector_class: type[DeviceDetector],
+    user_agent: str,
+    skip_bot_detection: bool,
+    skip_device_detection: bool,
+    headers: HashHints | None,
+) -> DeviceDetector:
+    # Cached instances are private; callers receive detached mutable state.
+    return detector_class(
         user_agent,
         skip_bot_detection,
         skip_device_detection,
         headers,
         False,
-    )
+    ).parse()
+
+
+def _copy_detection(source: DeviceDetector, target: DeviceDetector) -> None:
+    memo: dict[int, Any] = {}
+    target.client_hints = deepcopy(source.client_hints, memo)
+    if target.client_hints is not None:
+        target.client_hints.headers = target.headers
+    target.all_details = deepcopy(source.all_details, memo)
+    target.model = source.model
+    for field in ('client', 'device', 'os', 'bot'):
+        parser = getattr(source, field)
+        if parser is not None:
+            # Regex matches and shared regex/app tables are read-only resources.
+            # Copy parser result dictionaries together to preserve their aliases
+            # within one detector while separating them from other callers.
+            parser = copy(parser)
+            for name in ('ua_data', 'secondary_client', 'ch_client_data', 'os_details'):
+                setattr(parser, name, deepcopy(getattr(parser, name), memo))
+            parser.client_hints = target.client_hints
+        setattr(target, field, parser)
+
+
+# Preserve the public cache-management API without exposing cached instances.
+lookup_user_agent.cache_clear = _lookup_user_agent.cache_clear  # type: ignore[attr-defined]
+lookup_user_agent.cache_info = _lookup_user_agent.cache_info  # type: ignore[attr-defined]
+lookup_user_agent.cache_parameters = _lookup_user_agent.cache_parameters  # type: ignore[attr-defined]
 
 
 __all__ = (

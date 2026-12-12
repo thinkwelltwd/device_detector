@@ -1,8 +1,17 @@
 from urllib.parse import unquote
+from unittest import TestCase
+from unittest.mock import patch
 from ..base import ParserBaseTest
 from ...parser import OS
 from ...device_detector import DeviceDetector
 from ...parser.client_hints import ClientHints
+
+
+# The Python port uses more specific application names and categories.
+CLIENT_EXPECTATION_OVERRIDES = {
+    ('Telegram', 'mobile app'): {'name': 'Telegram Messenger', 'type': 'messaging'},
+    ('YouTube', 'mobile app'): {'type': 'mediaplayer'},
+}
 
 
 class TestClientHints(ParserBaseTest):
@@ -21,7 +30,11 @@ class TestClientHints(ParserBaseTest):
             # Skip checking the "device" section since
             # we're not ss interested in device specifics.
             for section in ('os', 'client'):
-                expected = fixture.get(section) or {}
+                expected = dict(fixture.get(section) or {})
+                if section == 'client':
+                    expected.update(CLIENT_EXPECTATION_OVERRIDES.get(
+                        (expected.get('name'), expected.get('type')), {}
+                    ))
                 extracted = parsed_data.get(section) or {}
 
                 for k, expected_value in expected.items():
@@ -39,7 +52,7 @@ class TestClientHints(ParserBaseTest):
                             continue
 
                     self.assertEqual(
-                        extracted_value,
+                        expected_value,
                         extracted_value,
                         msg=f'Section: {section!r}. '
                             f'Key: {k!r}. '
@@ -161,3 +174,54 @@ class TestClientHints(ParserBaseTest):
             headers['X-Requested-With'],
             msg='App ID should override generic browser name',
         )
+
+
+class TestClientHintsAssertions(TestCase):
+    def check_fixture(self, expected, actual):
+        case = TestClientHints('test_parsing')
+        fixture = {'user_agent': 'test', 'headers': {}, **expected}
+        with (
+            patch.object(case, 'load_fixtures', return_value=[fixture]),
+            patch(__name__ + '.DeviceDetector') as detector,
+        ):
+            detector.return_value.parse.return_value.all_details = actual
+            case.test_parsing()
+
+    def test_incorrect_client_and_os_values_are_rejected(self):
+        for expected, actual in (
+            ({'client': {'name': 'Chrome'}}, {'client': {'name': 'Incorrect browser'}}),
+            ({'client': {'type': 'browser'}}, {'client': {'type': 'mobile app'}}),
+            ({'os': {'name': 'Windows'}}, {'os': {'name': 'Android'}}),
+        ):
+            with self.subTest(expected=expected), self.assertRaises(AssertionError):
+                self.check_fixture(expected, actual)
+
+    def test_port_specific_names_and_types_are_still_checked(self):
+        for name, actual in (
+            ('Telegram', {'name': 'Telegram Messenger', 'type': 'messaging'}),
+            ('YouTube', {'name': 'YouTube', 'type': 'mediaplayer'}),
+        ):
+            with self.subTest(name=name):
+                expected = {'client': {'name': name, 'type': 'mobile app'}}
+                self.check_fixture(expected, {'client': actual})
+                with self.assertRaises(AssertionError):
+                    self.check_fixture(expected, {'client': {**actual, 'type': 'wrong'}})
+
+    def test_ccleaner_browser_hint_is_not_an_antivirus(self):
+        ua = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/98.0.4758.102 Safari/537.36')
+        browser = DeviceDetector(ua, headers={
+            'Sec-CH-UA': '"CCleaner Browser";v="98.0.14335.105"'
+        }, check_cache=False).parse()
+        self.assertEqual(browser.client_type(), 'browser')
+        updater = DeviceDetector('CCleaner Update Agent', check_cache=False).parse()
+        self.assertEqual(updater.client_type(), 'av')
+
+    def test_chrome_os_arm_user_agent_is_not_filtered_out(self):
+        ua = ('Mozilla/5.0 (X11; CrOS armv7l 13597.84.0) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/92.0.4515.98 Safari/537.36')
+        for headers in ({}, {'Sec-CH-UA-Platform': 'Linux',
+                            'Sec-CH-UA-Platform-Version': '13597.84.0'}):
+            with self.subTest(headers=headers):
+                detector = DeviceDetector(ua, headers=headers, check_cache=False).parse()
+                self.assertEqual(detector.os_name(), 'Chrome OS')
