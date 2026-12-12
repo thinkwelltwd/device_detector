@@ -3,13 +3,12 @@ import functools
 from typing import Any, TypedDict
 import ahocorasick_rs
 from pathlib import Path
-import yaml_rs
+import ryaml
 
 import device_detector
 from .lazy_regex import RegexLazyIgnore
 from .settings import BOUNDED_REGEX, ROOT
 from .enums import AppType
-
 
 class RegexLoader:
     # Paths to yml files of regexes
@@ -152,10 +151,12 @@ def _load_from_yaml(yml_file: str) -> dict[str, Any] | list[dict[str, Any]] | li
     yml_file_path = f'{ROOT}/{yml_file}'
     if Path(yml_file_path).exists():
         with open(yml_file_path, 'r', encoding="utf-8") as yf:
-            return yaml_rs.loads(yf.read())
+            return ryaml.load(yf)
 
     try:
         yml_file = f'device_detector/{yml_file}'
-        return yaml_rs.loads(device_detector.__loader__.get_data(yml_file))  # type: ignore[union-attr]
+        return ryaml.loads(
+            device_detector.__loader__.get_data(yml_file)  # type: ignore[union-attr]
+        )
     except OSError:
         return []
