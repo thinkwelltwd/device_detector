@@ -16,12 +16,13 @@ keywords = [
     "client hints",
 ]
 dependencies = [
-    "ahocorasick-rs>=1.0.3",
+    "ahocorasick-rs>=1.0.3; python_version < '3.15'",
+    "ahocorasick-rs>=1.0.4; python_version >= '3.15'",
     "regex>=2026.5.9",
-    "yaml-rs>=0.1.0",
+    "PyYAML>=6.0.4",
 ]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
   {name = "Dave Burkholder", email = "dave@thinkwelldesigns.com"}
 ]
@@ -37,11 +38,11 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
 ]
 
