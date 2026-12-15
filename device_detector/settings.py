@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from copy import deepcopy
 import os
 from typing import Any
 
@@ -8,29 +9,27 @@ MAX_CACHE_SIZE = 1024
 
 
 class HashHints(dict):  # type: ignore[type-arg]
-    """
-    Implements a hashable dict by:
-       * hashing keys
-       * String or int values
+    """Snapshot Client Hints as a hashable dict; do not mutate cache keys."""
 
-    This should be sufficient to uniquely
-    identify Client Hints associated with
-    a User Agent.
-    """
-
-    def __key(self) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
-        values = []
-        for value in self.values():
-            if isinstance(value, (int, str)):
-                values.append(value)
-
-        return tuple(sorted(self.keys())), tuple(sorted(values))
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(deepcopy(dict(*args, **kwargs)))
 
     def __hash__(self) -> int:  # type: ignore[override]
-        return hash(self.__key())
+        return hash(_freeze_hints(self))
 
     def __eq__(self, other: Any) -> bool:
-        return self.__key() == other.__key()
+        return dict.__eq__(self, other)
+
+
+def _freeze_hints(value: Any) -> Any:
+    """Preserve mapping associations and the order of structured hint lists."""
+    if isinstance(value, dict):
+        return (dict, frozenset((_freeze_hints(k), _freeze_hints(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(_freeze_hints(item) for item in value))
+    if isinstance(value, (set, frozenset)):
+        return (set, frozenset(_freeze_hints(item) for item in value))
+    return value
 
 
 class LRUDict(OrderedDict):  # type: ignore[type-arg]

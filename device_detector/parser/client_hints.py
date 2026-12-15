@@ -311,16 +311,17 @@ class ClientHints:
         Sec-CH-UA-Mobile
         https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-CH-UA-Mobile
         """
-        if self.mobile == '?1':
-            return True
-
-        if not self.form_factors:
+        # Explicit device form factors are more precise than a mobile UI preference.
+        if 'Desktop' in self.form_factors:
             return False
-
-        return MOBILE_FORM_FACTORS.issubset(self.form_factors)
+        return bool(MOBILE_FORM_FACTORS.intersection(self.form_factors)) or self.mobile == '?1'
 
     def is_desktop(self) -> bool:
-        return self.mobile == '?0' or 'Desktop' in self.client_hints_map
+        if 'Desktop' in self.form_factors:
+            return True
+        if MOBILE_FORM_FACTORS.intersection(self.form_factors):
+            return False
+        return self.mobile == '?0'
 
     def is_running_android(self) -> bool:
         return self.mobile == 'Android'

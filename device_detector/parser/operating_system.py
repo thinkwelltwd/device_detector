@@ -80,7 +80,8 @@ class OS(Parser):
                 return 'x64'
             if ch_architecture == 'x86':
                 return 'x86'
-            return ch_architecture
+            if ch_architecture:
+                return ch_architecture
 
         user_agent = self.user_agent
         for platform_regex, code in (
@@ -246,15 +247,18 @@ class OS(Parser):
 
             if os_name == 'Windows':
                 os_version = version.split('.')
-                major_version = os_version[0] or '0'
+                try:
+                    major_version = int(os_version[0] or '0')
+                except ValueError:
+                    major_version = None
                 minor_version = '0' if len(os_version) == 1 else os_version[1]
 
-                if major_version == '0':
+                if major_version == 0:
                     minor_version_map = {'1': '7', '2': '8', '3': '8.1'}
                     version = minor_version_map.get(minor_version, version)
-                elif '0' < major_version < '11':
+                elif major_version is not None and 0 < major_version < 13:
                     version = '10'
-                elif major_version > '10':
+                elif major_version is not None and major_version >= 13:
                     version = '11'
 
             # On Windows, version 0.0.0 can be either 7, 8 or 8.1, so we return 0.0.0

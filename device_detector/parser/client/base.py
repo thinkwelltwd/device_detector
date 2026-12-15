@@ -60,7 +60,13 @@ class BaseClientParser(Parser):
             self.ua_data['type'] = self.dtype()
 
         if custom_app_details := self.app_custom_data.get(self.name().lower()):
-            self.ua_data |= custom_app_details
+            # A recognized browser brand can share its name with a utility
+            # (for example CCleaner). Keep explicit browser hint classification.
+            if not (
+                self.ch_client_data.get('type') == AppType.Browser
+                and self.ch_client_data.get('name') == self.name()
+            ):
+                self.ua_data |= custom_app_details
 
 
 class GenericClientParser(BaseClientParser):
