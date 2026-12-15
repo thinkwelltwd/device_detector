@@ -10,12 +10,11 @@ python3 -m unittest device_detector.tests.parser.test_bot
 from enum import StrEnum
 from urllib.parse import unquote
 import unittest
-import yaml_rs
+import ryaml
 
 from device_detector.parser import ClientHints
 from ..settings import ROOT
 from .. import DeviceDetector, lookup_user_agent
-
 
 # App names -> Application ID map so that upstream
 # test fixtures can pass without modifications
@@ -77,8 +76,8 @@ class Base(unittest.TestCase):
     def load_fixtures(self):
         fixtures = []
         for ffile in self.fixture_files:
-            with open(f'{ROOT}/{ffile}', 'r') as r:
-                fixtures.extend(yaml_rs.loads(r.read()))
+            with open(f'{ROOT}/{ffile}', 'r', encoding='utf-8') as r:
+                fixtures.extend(ryaml.load(r))
         return fixtures
 
 
@@ -207,8 +206,8 @@ class ParserBaseTest(Base):
     def load_fixtures(self):
         fixtures = []
         for ffile in self.fixture_files:
-            with open(f'{ROOT}/{ffile}', 'r') as r:
-                fixtures.extend(yaml_rs.loads(r.read()))
+            with open(f'{ROOT}/{ffile}', 'r', encoding='utf-8') as r:
+                fixtures.extend(ryaml.load(r))
         return fixtures
 
     def test_parsing(self):

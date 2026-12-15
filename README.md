@@ -14,6 +14,11 @@ You can find the original code https://github.com/matomo-org/device-detector.
 This port is not an exact copy of the original code; some Pythonic adaptations were used.
 However, it uses the original regex yaml files, to benefit from updates and pull request to both the original and the ported versions.
 
+## Requirements
+
+Python 3.11–3.15 is supported. Bundled YAML data is parsed with
+[ryaml](https://github.com/emmatyping/ryaml), a Rust-backed safe YAML parser.
+
 ## Installation
 
 `pip install device_detector`
